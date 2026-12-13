@@ -13,8 +13,8 @@ using Npgsql.EntityFrameworkCore.PostgreSQL.Metadata;
 namespace Erp.Api.Persistence.Migrations;
 
 [DbContext(typeof(AppDb))]
-[Migration("20261126113511_RowsAsComplexCollection")]
-partial class _20261126113511_RowsAsComplexCollection
+[Migration("20261126194238_AddRevokedTokensAndAudit")] // the id of the last migration before the squash: see Initial.cs
+partial class Initial
 {
     /// <inheritdoc />
     protected override void BuildTargetModel(ModelBuilder modelBuilder)
@@ -25,6 +25,45 @@ partial class _20261126113511_RowsAsComplexCollection
             .HasAnnotation("Relational:MaxIdentifierLength", 63);
 
         NpgsqlModelBuilderExtensions.UseIdentityByDefaultColumns(modelBuilder);
+
+        modelBuilder.Entity("Erp.Api.AuditEntry", b =>
+            {
+                var id = b.Property<long>("Id")
+                    .ValueGeneratedOnAdd()
+                    .HasColumnType("bigint");
+
+                NpgsqlPropertyBuilderExtensions.UseIdentityByDefaultColumn(id);
+
+                b.Property<string>("Action")
+                    .IsRequired()
+                    .HasColumnType("text");
+
+                b.Property<DateTime>("At")
+                    .HasColumnType("timestamp with time zone");
+
+                b.Property<string>("Changes")
+                    .IsRequired()
+                    .HasColumnType("jsonb");
+
+                b.Property<string>("Entity")
+                    .IsRequired()
+                    .HasColumnType("text");
+
+                b.Property<string>("EntityId")
+                    .IsRequired()
+                    .HasColumnType("text");
+
+                b.Property<int?>("UserId")
+                    .HasColumnType("integer");
+
+                b.HasKey("Id");
+
+                b.HasIndex("At");
+
+                b.HasIndex("Entity", "EntityId");
+
+                b.ToTable("AuditEntries");
+            });
 
         modelBuilder.Entity("Erp.Api.NameOption", b =>
             {
@@ -176,6 +215,19 @@ partial class _20261126113511_RowsAsComplexCollection
                 b.ToTable("Products");
             });
 
+        modelBuilder.Entity("Erp.Api.RevokedToken", b =>
+            {
+                b.Property<string>("Id")
+                    .HasColumnType("text");
+
+                b.Property<DateTime>("ExpiresAt")
+                    .HasColumnType("timestamp with time zone");
+
+                b.HasKey("Id");
+
+                b.ToTable("RevokedTokens");
+            });
+
         modelBuilder.Entity("Erp.Api.Role", b =>
             {
                 var id = b.Property<int>("Id")
@@ -215,12 +267,21 @@ partial class _20261126113511_RowsAsComplexCollection
                     .IsRequired()
                     .HasColumnType("text");
 
+                b.Property<int>("FailedLogins")
+                    .HasColumnType("integer");
+
                 b.Property<bool>("IsActive")
                     .HasColumnType("boolean");
+
+                b.Property<DateTime?>("LockedUntil")
+                    .HasColumnType("timestamp with time zone");
 
                 b.Property<string>("PasswordHash")
                     .IsRequired()
                     .HasColumnType("text");
+
+                b.Property<int>("TokenVersion")
+                    .HasColumnType("integer");
 
                 b.Property<string>("Username")
                     .IsRequired()

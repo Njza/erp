@@ -5,7 +5,7 @@ import { ActivatedRoute } from '@angular/router';
 import { firstValueFrom } from 'rxjs';
 import { AuthService } from '../core/auth';
 import { NotifyService } from '../core/notify';
-import type { Product } from '../catalog/products';
+import { BillHistory } from './bill-history';
 import { rmbUpper } from './rmb';
 
 // Continuous paper for dot-matrix printers is 9.5in (241mm) wide; the height is one fold.
@@ -33,7 +33,7 @@ interface Bill {
   id: number; no: string; date: string; handler: string; customer: string; picker: string; installer: string; receiver: string;
   settle: boolean; warranty: boolean; rows: Row[];
 }
-interface BillSummary { id: number; no: string; date: string; customer: string; handler: string; total: number; printCount: number }
+interface Product { id: number; name: string; unit: string }
 
 // unit is not looked at: it is not typed per line, it follows the bill's 使用单位.
 const isEmpty = (r: Row) => !r.name && r.qty === null && r.price === null;
@@ -47,16 +47,20 @@ function lastHandler() {
 const num = (n: number) => String(+n.toFixed(2));
 
 @Component({
-  imports: [FormsModule],
+  imports: [FormsModule, BillHistory],
   host: { '(document:keydown)': 'shortcut($event)', '(window:beforeunload)': 'warnUnload($event)' },
   template: `
+    @let state = status();
+    @let amount = total();
+    @let sum = numText(amount);
+    @let capitals = upper(amount);
     <div class="no-print">
       <header class="page-head bar">
-        <h1>更换配件清单 <small [class.warn]="status() !== '已保存'">{{ status() }}</small>
+        <h1>更换配件清单 <small [class.warn]="state !== '已保存'">{{ state }}</small>
           @if (bill.id) { <small [class.warn]="!printCount()">{{ printText(printCount()) }}</small> }
         </h1>
         <div class="buttons">
-          <button (click)="openHistory()">历史记录</button>
+          <button (click)="history().show()">历史记录</button>
           @if (canWrite) {
             <button (click)="newBill()">新建</button>
             <button [disabled]="busy()" (click)="save()" title="快捷键 Ctrl+S">保存</button>
@@ -72,39 +76,8 @@ const num = (n: number) => String(+n.toFixed(2));
         <p class="setup" role="status">第一次在这台电脑上使用：请先在下方“打印设置”里填写公司抬头，之后才能打印。</p>
       }
 
-      <dialog #history class="history">
-        <h2>历史记录</h2>
-        <form class="search" (ngSubmit)="loadHistory(1)">
-          <input name="q" [(ngModel)]="q" placeholder="单据编号、使用单位、经手人或维修安装员" aria-label="搜索单据编号、使用单位、经手人或维修安装员">
-          <button>搜索</button>
-        </form>
-        <table class="scroll">
-          <thead><tr><th>单据编号</th><th>日期</th><th>使用单位</th><th>经手人</th><th class="r">合计</th><th>打印</th><th></th></tr></thead>
-          <tbody>
-            @for (b of list().items; track b.id) {
-              <tr>
-                <td>{{ b.no }}</td><td>{{ b.date }}</td><td>{{ b.customer }}</td><td>{{ b.handler }}</td>
-                <td class="r">{{ numText(b.total) }}</td>
-                <td [class.unprinted]="!b.printCount">{{ printText(b.printCount) }}</td>
-                <!-- Each action loads the bill into the page first: printing and the PDF use the page's sheet. -->
-                <td class="actions">
-                  <button (click)="open(b.id)">{{ canWrite ? '修改' : '打开' }}</button>
-                  <button (click)="openThen(b.id, 'print')">打印</button>
-                  <button [disabled]="busy()" (click)="openThen(b.id, 'pdf')">下载PDF</button>
-                </td>
-              </tr>
-            } @empty {
-              <tr><td colspan="7" class="muted">没有单据。</td></tr>
-            }
-          </tbody>
-        </table>
-        <menu>
-          <span class="muted">共 {{ list().total }} 张，第 {{ page }} / {{ pages() }} 页</span>
-          <button type="button" [disabled]="page <= 1" (click)="loadHistory(page - 1)">上一页</button>
-          <button type="button" [disabled]="page >= pages()" (click)="loadHistory(page + 1)">下一页</button>
-          <button type="button" (click)="history.close()">关闭</button>
-        </menu>
-      </dialog>
+      <!-- Each action loads the bill into the page first: printing and the PDF use the page's sheet. -->
+      <app-bill-history [search]="true" [busy]="busy()" (pick)="$event.then ? openThen($event.bill, $event.then) : open($event.bill)" />
     </div>
 
     <!-- On a wide screen the form and the preview sit side by side, so each edit shows at once. -->
@@ -148,7 +121,7 @@ const num = (n: number) => String(+n.toFixed(2));
               }
             </tbody>
             <tfoot>
-              <tr><td colspan="7" class="amount">合计：<strong>￥{{ numText(total()) }} 元</strong>　{{ upper() }}</td></tr>
+              <tr><td colspan="7" class="amount">合计：<strong>￥{{ sum }} 元</strong>　{{ capitals }}</td></tr>
             </tfoot>
           </table>
           <p class="muted">库里没有的使用单位、经手人、维修安装员和配件都可以直接输入，保存单据时会自动加入各自的库，下次就有提示。只填名称的一行会原样打印，可用来写配件编号，不会加入产品库。</p>
@@ -185,22 +158,22 @@ const num = (n: number) => String(+n.toFixed(2));
 
       <details [open]="setupOpen">
         <summary>打印设置（公司抬头、纸张、位置校准）</summary>
-        <div class="fields">
-          <label>公司名称 <input name="company" [(ngModel)]="settings.company" (change)="saveSettings()"></label>
-          <label>开户银行 <input name="bank" [(ngModel)]="settings.bank" (change)="saveSettings()"></label>
-          <label>银行账号 <input name="account" [(ngModel)]="settings.account" (change)="saveSettings()"></label>
-          <label>户名 <input name="holder" [(ngModel)]="settings.holder" (change)="saveSettings()"></label>
-          <label>电话 <input name="phone" [(ngModel)]="settings.phone" (change)="saveSettings()"></label>
+        <div class="fields" (change)="saveSettings()">
+          <label>公司名称 <input name="company" [(ngModel)]="settings.company"></label>
+          <label>开户银行 <input name="bank" [(ngModel)]="settings.bank"></label>
+          <label>银行账号 <input name="account" [(ngModel)]="settings.account"></label>
+          <label>户名 <input name="holder" [(ngModel)]="settings.holder"></label>
+          <label>电话 <input name="phone" [(ngModel)]="settings.phone"></label>
           <label class="wide">纸张
-            <select name="paper" [(ngModel)]="settings.paper" (change)="saveSettings()">
+            <select name="paper" [(ngModel)]="settings.paper">
               @for (key of paperKeys; track key) { <option [value]="key">{{ papers[key].label }}</option> }
             </select>
           </label>
           <label>向右偏移（毫米，负数向左）
-            <input type="number" step="0.5" name="offsetX" [(ngModel)]="settings.offsetX" (change)="saveSettings()">
+            <input type="number" step="0.5" name="offsetX" [(ngModel)]="settings.offsetX">
           </label>
           <label>向下偏移（毫米，负数向上）
-            <input type="number" step="0.5" name="offsetY" [(ngModel)]="settings.offsetY" (change)="saveSettings()">
+            <input type="number" step="0.5" name="offsetY" [(ngModel)]="settings.offsetY">
           </label>
         </div>
         <p class="muted">这些设置只保存在这台电脑的浏览器里。打印出来位置不对时，先打一张，用尺量出偏差，再填到偏移里。</p>
@@ -246,11 +219,11 @@ const num = (n: number) => String(+n.toFixed(2));
                 <td class="c">{{ amountText(r) }}</td>
               </tr>
             }
-            <tr><td></td><td></td><td></td><td class="c">合计</td><td></td><td class="c">￥{{ numText(total()) }}元</td></tr>
+            <tr><td></td><td></td><td></td><td class="c">合计</td><td></td><td class="c">￥{{ sum }}元</td></tr>
           </tbody>
         </table>
 
-        <div class="upper">金额大写：￥<u>{{ upper() }}</u></div>
+        <div class="upper">金额大写：￥<u>{{ capitals }}</u></div>
         <div class="signs">
           <span>出仓领件人：<u class="blank">{{ bill.picker }}</u></span>
           <span>维修安装员：<u class="blank">{{ bill.installer }}</u></span>
@@ -267,20 +240,12 @@ const num = (n: number) => String(+n.toFixed(2));
   styles: `
     .buttons { display: flex; gap: 8px; flex-wrap: wrap; }
     h1 small, h2 small { font-size: 12px; font-weight: normal; margin-left: 8px; }
-    dialog.history { width: min(100%, 980px); } /* room for three buttons per row */
-    .search { display: flex; gap: 8px; margin-bottom: 12px; }
-    .search input { flex: 1; padding: 7px 9px; border: 1px solid var(--border); border-radius: 6px; background: var(--surface); color: var(--text); }
-    .history .r { text-align: right; }
-    .history .unprinted { color: var(--danger); }
-    .history menu { align-items: center; }
-    .history menu span { margin-right: auto; }
     /* The action bar stays in view while the form scrolls. */
     .bar { position: sticky; top: 0; z-index: 5; margin: -12px 0 12px; padding: 12px 0; background: var(--bg); align-items: center; }
     .bar h1 { margin: 0; }
     h1 small.warn { color: var(--danger); }
     .setup { padding: 10px 12px; border: 1px solid var(--accent); border-radius: 6px; }
     .steps section { margin-bottom: 16px; padding: 16px 16px 4px; border: 1px solid var(--border); border-radius: 8px; background: var(--surface); }
-    .steps h2 small { font-size: 12px; font-weight: normal; margin-left: 8px; }
     .fields .wide { grid-column: span 2; }
     table.entry { border: 0; }
     table.entry tfoot td { padding: 10px 12px; border-bottom: 0; }
@@ -372,7 +337,6 @@ const num = (n: number) => String(+n.toFixed(2));
       table.entry td.amount:empty { display: none; }
       table.entry tfoot tr { display: block; border-bottom: 0; }
       button.x { min-width: 44px; }
-      dialog.history { width: 100%; }
     }
   `,
 })
@@ -386,7 +350,7 @@ export class PartsBill {
   // The form binds to plain objects, not signals. The app is zoneless, so after changing them
   // in an async callback the view must be told to refresh.
   private view = inject(ChangeDetectorRef);
-  private historyDialog = viewChild.required<ElementRef<HTMLDialogElement>>('history');
+  protected history = viewChild.required(BillHistory);
   private first = viewChild.required<ElementRef<HTMLInputElement>>('first');
   private preview = viewChild.required<ElementRef<HTMLElement>>('preview');
   zoom = signal(1); // the preview is scaled down when the screen is narrower than the paper
@@ -407,11 +371,6 @@ export class PartsBill {
   handlers = signal<string[]>([]);
   installers = signal<string[]>([]);
 
-  // History dialog state.
-  q = '';
-  page = 1;
-  list = signal<{ items: BillSummary[]; total: number; pageSize: number }>({ items: [], total: 0, pageSize: 20 });
-  pages() { return Math.max(1, Math.ceil(this.list().total / this.list().pageSize)); }
   // A signal copy of settings.paper, so the @page effect below re-runs when the paper changes.
   private paperKey = signal(this.settings.paper);
 
@@ -518,7 +477,7 @@ export class PartsBill {
   amount(r: Row) { return r.qty !== null && r.price !== null ? r.qty * r.price : null; }
   amountText(r: Row) { const a = this.amount(r); return a === null ? '' : num(a) + '元'; }
   total() { return this.bill.rows.reduce((sum, r) => sum + (this.amount(r) ?? 0), 0); }
-  upper() { return rmbUpper(this.total()); }
+  upper = rmbUpper;
 
   dateText() {
     const [y, m, d] = this.bill.date.split('-').map(Number);
@@ -581,7 +540,6 @@ export class PartsBill {
 
   printText(count: number) { return count ? `已打印 ${count} 次` : '未打印'; }
 
-
   /** Saves the bill (create or update). Returns false when the server refused it; the interceptor shows why. */
   async save(): Promise<boolean> {
     const problem = this.saveProblem();
@@ -633,17 +591,6 @@ export class PartsBill {
       }, error: () => { /* keep the local guess; the interceptor showed the error */ } });
   }
 
-  openHistory() {
-    this.historyDialog().nativeElement.showModal();
-    this.loadHistory(1);
-  }
-
-  loadHistory(page: number) {
-    this.page = page;
-    this.http.get<{ items: BillSummary[]; total: number; pageSize: number }>('/api/parts-bills', { params: { q: this.q, page } })
-      .subscribe(r => this.list.set(r));
-  }
-
   /** Opens a bill from the history, then prints it or downloads its PDF. */
   async openThen(id: number, then: 'print' | 'pdf') {
     if (!(await this.open(id))) return;
@@ -661,7 +608,7 @@ export class PartsBill {
     this.printCount.set(printCount);
     this.savedJson = JSON.stringify(this.bill);
     this.view.markForCheck();
-    this.historyDialog().nativeElement.close();
+    this.history().close();
     return true;
   }
 

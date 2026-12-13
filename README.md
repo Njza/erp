@@ -118,8 +118,8 @@ web/src/app/
   app.routes.ts            routes; also the source of the top menu
   shell.ts                 layout with the top menu
   identity/                login, users, roles
-  billing/                 parts-bill, rmb (amount in Chinese capitals)
-  catalog/                 products, names (customers, staff)
+  billing/                 parts-bill, bill-history (the dialog of saved bills), rmb (amount in Chinese capitals)
+  catalog/                 names (products, customers, staff)
 web/Dockerfile, web/nginx.conf
 docker-compose.yml       deployment: api + web
 .env.example

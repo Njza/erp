@@ -31,22 +31,23 @@ public static class Catalog
     {
         var known = before.Select(v => (v.Kind, v.Name)).ToHashSet();
         var fresh = ValuesOf(bill).Where(v => !known.Contains((v.Kind, v.Name)))
-            .GroupBy(v => (v.Kind, v.Name)).Select(g => g.First()); // the same new part on two lines is one product
+            .GroupBy(v => (v.Kind, v.Name)).Select(g => g.First()).ToList(); // the same new part on two lines is one product
+        if (fresh.Count == 0) return;
+
+        // Two queries for the whole bill, not one per value.
+        var names = fresh.Select(v => v.Name).ToList();
+        var products = await db.Products.Where(p => names.Contains(p.Name)).ToDictionaryAsync(p => p.Name);
+        var options = await db.NameOptions.Where(n => names.Contains(n.Name)).ToDictionaryAsync(n => (n.Kind, n.Name));
 
         foreach (var (kind, name, unit) in fresh)
         {
             if (kind == Product)
             {
-                var product = await db.Products.SingleOrDefaultAsync(p => p.Name == name);
-                if (product is null) db.Products.Add(new Product { Name = name, Unit = unit });
+                if (!products.TryGetValue(name, out var product)) db.Products.Add(new Product { Name = name, Unit = unit });
                 else if (product.DeletedAt is not null) { product.DeletedAt = null; product.Unit = unit; }
             }
-            else
-            {
-                var option = await db.NameOptions.SingleOrDefaultAsync(n => n.Kind == kind && n.Name == name);
-                if (option is null) db.NameOptions.Add(new NameOption { Kind = kind, Name = name });
-                else option.DeletedAt = null;
-            }
+            else if (options.TryGetValue((kind, name), out var option)) option.DeletedAt = null;
+            else db.NameOptions.Add(new NameOption { Kind = kind, Name = name });
         }
     }
 }
